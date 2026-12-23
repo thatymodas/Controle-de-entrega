@@ -29,7 +29,7 @@ small,.mut{color:var(--mut)}.ok{color:var(--ok)}.del{color:var(--bad)}#msg{min-h
 <section id="login" hidden>
 <h1>Controle de Rotas</h1>
 <form id="loginForm" class="grid sp">
-<label style="grid-column:1/-1">E-mail<input id="email" type="email" autocomplete="email" required></label>
+<label style="grid-column:1/-1">Usuário<input id="email" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9._\-]{3,30}" title="3 a 30 caracteres: letras, números, ponto, hífen ou _" required></label>
 <label style="grid-column:1/-1">Senha<input id="senha" type="password" minlength="6" autocomplete="current-password" required></label>
 <button class="main" data-a="entrar">Entrar</button><button data-a="cadastrar">Criar conta</button>
 </form>
@@ -135,7 +135,7 @@ $('dia').onchange=()=>{dia=$('dia').value;render()};
 $('busca').oninput=render;
 $('data').value=hoje();
 // ===== Supabase: cole aqui a URL e a chave "anon/publishable" do seu projeto =====
-const SUPABASE_URL='https://SEU-PROJETO.supabase.co',SUPABASE_KEY='SUA-CHAVE-ANON';
+const SUPABASE_URL='https://mzcalatzznjvqfeokboy.supabase.co',SUPABASE_KEY='sb_publishable_TFtoNKnX6CylPACQAWos2w_JH-K-mZ5';
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const toRow=(id,o,uid)=>({id,user_id:uid,empresa:o.empresa||null,valor:o.valor??null,rota:o.rota,n:o.n,data:o.data,pacotes:o.pacotes,entregues:o.entregues,dv:o.dv,data_entrega:o.dataEntrega||null});
 const fromRow=r=>({empresa:r.empresa||'',valor:r.valor==null?undefined:+r.valor,rota:r.rota,n:r.n,data:r.data,pacotes:r.pacotes,entregues:r.entregues,dv:r.dv,dataEntrega:r.data_entrega||''});
@@ -153,10 +153,10 @@ async function entrar(uid){
  }catch(e){$('login').hidden=false;$('loginMsg').textContent='Erro ao carregar: '+e.message}
 }
 $('loginForm').onsubmit=async ev=>{ev.preventDefault();
- const cred={email:$('email').value.trim(),password:$('senha').value},novo=ev.submitter?.dataset.a==='cadastrar';
+ const cred={email:$('email').value.trim().toLowerCase()+'@rotas.app',password:$('senha').value},novo=ev.submitter?.dataset.a==='cadastrar';
  const r=novo?await sb.auth.signUp(cred):await sb.auth.signInWithPassword(cred);
- if(r.error)return $('loginMsg').textContent=r.error.message;
- if(!r.data.session)return $('loginMsg').textContent='Conta criada. Confirme o e-mail que enviamos e depois entre.';
+ if(r.error)return $('loginMsg').textContent=/invalid login/i.test(r.error.message)?'Usuário ou senha incorretos.':/already registered/i.test(r.error.message)?'Esse usuário já existe.':r.error.message;
+ if(!r.data.session)return $('loginMsg').textContent='Conta criada, mas o Supabase ainda exige confirmação de e-mail. Desative em Authentication > Providers > Email > Confirm email.';
  $('loginMsg').textContent='';entrar(r.data.session.user.id)};
 $('sair').onclick=async()=>{await sb.auth.signOut();location.reload()};
 sb.auth.getSession().then(({data})=>data.session?entrar(data.session.user.id):$('login').hidden=false);
