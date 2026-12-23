@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Controle de Rotas</title>
+<style>
+:root{--bg:#eef0f2;--card:#fff;--ink:#17233a;--mut:#5d687c;--line:#d5d9e0;--ok:#16794a;--bad:#b3261e;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111a2b;--card:#1a2538;--ink:#eef1f6;--mut:#a3adc0;--line:#33415b;--ok:#62d39b;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#111a2b;--card:#1a2538;--ink:#eef1f6;--mut:#a3adc0;--line:#33415b;--ok:#62d39b;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--card);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+h1{font-size:1.2rem;margin:0}h2{font-size:1rem;margin:22px 0 0;text-transform:capitalize}
+summary{cursor:pointer;font-weight:600;margin:16px 0 8px}
+.big{font-size:2.4rem;font-weight:700}.stats{display:flex;gap:16px;flex-wrap:wrap;color:var(--mut)}
+label{display:block;font-size:.85rem;color:var(--mut)}
+input,button,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;padding:9px;background:var(--card);min-width:0}
+input,select{width:100%}button{cursor:pointer;font-weight:600}
+button.main,button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+.box{border-bottom:1px solid var(--line);padding:12px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.top{display:flex;justify-content:space-between;gap:8px}.top b{font-size:1.1rem;overflow-wrap:anywhere}
+small,.mut{color:var(--mut)}.ok{color:var(--ok)}.del{color:var(--bad)}#msg{min-height:1.3em;margin:8px 0}
+.sp{margin-top:8px}
+</style>
+</head>
+<body>
+<main>
+<section id="login" hidden>
+<h1>Controle de Rotas</h1>
+<form id="loginForm" class="grid sp">
+<label style="grid-column:1/-1">E-mail<input id="email" type="email" autocomplete="email" required></label>
+<label style="grid-column:1/-1">Senha<input id="senha" type="password" minlength="6" autocomplete="current-password" required></label>
+<button class="main" data-a="entrar">Entrar</button><button data-a="cadastrar">Criar conta</button>
+</form>
+<p id="loginMsg" class="del"></p>
+</section>
+<div id="app" hidden>
+<div class="top"><h1>Controle de Rotas</h1><button id="sair">Sair</button></div>
+<section style="margin-top:16px">
+<div class="mut" id="periodo">Todo o período</div>
+<div class="big" id="total">…</div>
+<div class="stats"><span><b id="sE">0</b> entregues</span><span><b id="sP">0</b> pendentes (<span id="sPv">R$ 0,00</span>)</span><span><b id="sD">0</b> devolvidos</span></div>
+<div id="empresas" class="sp"></div>
+<label class="sp">Valor padrão por pacote (R$)<input id="valor" type="number" step="0.01" min="0" value="2.5" style="width:100px"></label>
+</section>
+<datalist id="nomes"></datalist>
+<p id="msg" role="status"></p>
+<details id="novo"><summary>Nova entrega</summary>
+<form class="grid" id="form">
+<label>Empresa<input id="emp" list="nomes" required></label>
+<label>R$ por pacote<input id="preco" type="number" step="0.01" min="0" required></label>
+<label>Rota<input id="rota" value="João 014" required></label>
+<label>Número<input id="n" placeholder="AF443" required></label>
+<label>Data da rota<input id="data" type="date" required></label>
+<label>Pacotes<input id="pac" type="number" min="1" required></label>
+<button class="main" style="grid-column:1/-1">Adicionar entrega</button>
+</form></details>
+<h2>Minhas entregas</h2>
+<div class="grid sp"><select id="mes" aria-label="Mês"></select><select id="dia" aria-label="Dia"></select></div>
+<div class="row" id="filtros"><button data-f="todas" aria-pressed="true">Todas</button><button data-f="pend" aria-pressed="false">Pendentes</button><button data-f="ok" aria-pressed="false">Concluídas</button></div>
+<input id="busca" class="sp" placeholder="Buscar empresa, número ou rota" aria-label="Buscar">
+<div id="lista"></div>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const hoje=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const dt=s=>{const[y,m,d]=s.split('-');return new Date(y,m-1,d)};
+const nomeMes=m=>dt(m+'-01').toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+const nomeDia=s=>dt(s).toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'});
+const ref=i=>i.dataEntrega||i.data,pend=i=>Math.max(0,i.pacotes-i.entregues-i.dv);
+let itens={},valor=2.5,filtro='todas',mes='todos',dia='todos',aberto=null,apagar=null,save,del;
+const preco=i=>i.valor??valor;
+const fill=(id,todos,lista,f,v)=>{$(id).innerHTML=`<option value="todos">${todos}</option>`+lista.map(x=>`<option value="${x}">${esc(f(x))}</option>`).join('');$(id).value=v};
+function aviso(t,erro){$('msg').textContent=t;$('msg').style.color=erro?'var(--bad)':'var(--ok)'}
+function card(id,i){
+ const p=pend(i),ab=aberto===id,f=(k,l,v,t='number',x='min="0"')=>`<label>${l}<input type="${t}" ${x} data-k="${k}" value="${esc(v)}"></label>`;
+ return `<div class="box" data-id="${esc(id)}">
+<div class="top"><b>${esc(i.n)}</b><b>${brl(i.entregues*preco(i))}</b></div>
+<small>${esc(i.empresa||'Sem empresa')}, rota ${esc(i.rota)}, ${+i.pacotes} pacote(s) a ${brl(preco(i))}</small>
+<div class="${p?'del':'ok'}">${p?p+' pendente(s)':'Concluída'}${i.dv?`, ${+i.dv} devolvido(s)`:''}</div>
+<div class="row">${p?'<button class="main" data-a="tudo">Entreguei tudo</button>':''}<button data-a="edit">${ab?'Fechar':'Editar'}</button></div>
+${ab?`<div class="grid sp">${f('empresa','Empresa',i.empresa||'','text','list="nomes"')}${f('valor','R$ por pacote',preco(i),'number','min="0" step="0.01"')}${f('entregues','Entregues',i.entregues)}${f('dv','Devolvidos',i.dv)}${f('dataEntrega','Entregue em',i.dataEntrega||'','date','')}${f('pacotes','Pacotes',i.pacotes,'number','min="1"')}<button class="del" data-a="del" style="grid-column:1/-1">${apagar===id?'Toque de novo para excluir':'Excluir entrega'}</button></div>`:''}
+</div>`}
+function render(){
+ const todos=Object.values(itens),h=hoje();
+ const ms=[...new Set([...todos.map(i=>ref(i).slice(0,7)),h.slice(0,7)])].sort().reverse();
+ if(!ms.includes(mes))mes='todos';
+ const noMes=i=>mes==='todos'||ref(i).slice(0,7)===mes;
+ const ds=[...new Set([...todos.filter(noMes).map(ref),...(noMes({data:h})?[h]:[])])].sort().reverse();
+ if(!ds.includes(dia))dia='todos';
+ fill('mes','Todos os meses',ms,nomeMes,mes);fill('dia','Todos os dias',ds,d=>nomeDia(d)+(d===h?' (hoje)':''),dia);
+ const a=Object.entries(itens).filter(([,i])=>noMes(i)&&(dia==='todos'||ref(i)===dia)),soma=f=>a.reduce((t,[,i])=>t+f(i),0);
+ $('periodo').textContent='A receber: '+(dia!=='todos'?nomeDia(dia):mes!=='todos'?nomeMes(mes):'todo o período');
+ $('total').textContent=brl(soma(i=>i.entregues*preco(i)));
+ $('sE').textContent=soma(i=>i.entregues);$('sP').textContent=soma(pend);$('sD').textContent=soma(i=>i.dv);$('sPv').textContent=brl(soma(i=>pend(i)*preco(i)));
+ const g={};a.forEach(([,i])=>{const k=i.empresa||'Sem empresa';g[k]??=[0,0];g[k][0]+=i.entregues;g[k][1]+=i.entregues*preco(i)});
+ $('empresas').innerHTML=Object.entries(g).map(([k,[q,t]])=>`<div class="top"><span>${esc(k)} <small>${q} entregues</small></span><span>${brl(t)}</span></div>`).join('');
+ $('nomes').innerHTML=[...new Set(todos.map(i=>i.empresa).filter(Boolean))].map(n=>`<option value="${esc(n)}"></option>`).join('');
+ const q=$('busca').value.toLowerCase();
+ const v=a.filter(([,i])=>(filtro==='todas'||(filtro==='pend')===(pend(i)>0))&&(i.n+' '+i.rota+' '+(i.empresa||'')).toLowerCase().includes(q)).sort((x,y)=>ref(y[1]).localeCompare(ref(x[1]))||x[1].n.localeCompare(y[1].n));
+ let html='',cur='';
+ v.forEach(([id,i])=>{const d=ref(i);if(d!==cur){cur=d;const gr=v.filter(([,j])=>ref(j)===d);
+  html+=`<h2>${nomeDia(d)}</h2><small>${gr.reduce((t,[,j])=>t+j.entregues,0)} entregues, ${brl(gr.reduce((t,[,j])=>t+j.entregues*preco(j),0))}</small>`}
+  html+=card(id,i)});
+ $('lista').innerHTML=html||'<div class="box mut">Nenhuma entrega aqui. Troque os filtros ou adicione uma entrega.</div>';
+}
+const falha=()=>aviso('Não foi possível salvar. Recarregue a página e tente de novo.',1);
+function grava(id,obj){if(!save)return;if(id!=='config')itens[id]=obj;render();Promise.resolve(save(id,obj)).catch(falha)}
+$('lista').onchange=ev=>{const k=ev.target.dataset.k;if(!k)return;const id=ev.target.closest('[data-id]').dataset.id,i={...itens[id]},t=ev.target.value;
+ if(k==='empresa')i.empresa=t.trim();
+ else if(k==='valor')i.valor=Math.max(0,parseFloat(t)||0);
+ else if(k==='dataEntrega')i.dataEntrega=t;
+ else{let n=Math.max(0,parseInt(t)||0);
+  if(k==='pacotes')n=Math.max(n,i.entregues+i.dv,1);else n=Math.min(n,i.pacotes-(k==='dv'?i.entregues:i.dv));
+  i[k]=n;if(k==='entregues'&&n>0&&!i.dataEntrega)i.dataEntrega=hoje()}
+ grava(id,i)};
+$('lista').onclick=ev=>{const a=ev.target.dataset.a;if(!a)return;const id=ev.target.closest('[data-id]').dataset.id,i=itens[id];
+ if(a==='tudo')grava(id,{...i,entregues:i.pacotes-i.dv,dataEntrega:i.dataEntrega||hoje()});
+ else if(a==='edit'){aberto=aberto===id?null:id;apagar=null;render()}
+ else if(apagar!==id){apagar=id;render()}
+ else{delete itens[id];aberto=apagar=null;render();Promise.resolve(del(id)).catch(falha)}};
+$('emp').onchange=()=>{const x=Object.values(itens).filter(i=>i.empresa===$('emp').value.trim()).pop();if(x)$('preco').value=preco(x)};
+$('form').onsubmit=ev=>{ev.preventDefault();if(!save)return;
+ const o={empresa:$('emp').value.trim(),valor:+$('preco').value,rota:$('rota').value.trim(),n:$('n').value.trim(),data:$('data').value,pacotes:+$('pac').value,entregues:0,dv:0};
+ mes=dia='todos';filtro='todas';[...$('filtros').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.f==='todas'));
+ grava(crypto.randomUUID(),o);$('n').value=$('pac').value='';aviso('Entrega '+o.n+' adicionada.')};
+$('valor').onchange=()=>{valor=Math.max(0,+$('valor').value||0);grava('config',{valor})};
+$('filtros').onclick=ev=>{if(!ev.target.dataset.f)return;filtro=ev.target.dataset.f;[...$('filtros').children].forEach(b=>b.setAttribute('aria-pressed',b===ev.target));render()};
+$('mes').onchange=()=>{mes=$('mes').value;dia='todos';render()};
+$('dia').onchange=()=>{dia=$('dia').value;render()};
+$('busca').oninput=render;
+$('data').value=hoje();
+// ===== Supabase: cole aqui a URL e a chave "anon/publishable" do seu projeto =====
+const SUPABASE_URL='https://SEU-PROJETO.supabase.co',SUPABASE_KEY='SUA-CHAVE-ANON';
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const toRow=(id,o,uid)=>({id,user_id:uid,empresa:o.empresa||null,valor:o.valor??null,rota:o.rota,n:o.n,data:o.data,pacotes:o.pacotes,entregues:o.entregues,dv:o.dv,data_entrega:o.dataEntrega||null});
+const fromRow=r=>({empresa:r.empresa||'',valor:r.valor==null?undefined:+r.valor,rota:r.rota,n:r.n,data:r.data,pacotes:r.pacotes,entregues:r.entregues,dv:r.dv,dataEntrega:r.data_entrega||''});
+const ck=r=>{if(r.error)throw r.error;return r};
+async function entrar(uid){
+ save=async(id,o)=>ck(id==='config'?await sb.from('config').upsert({user_id:uid,valor:o.valor}):await sb.from('entregas').upsert(toRow(id,o,uid)));
+ del=async id=>ck(await sb.from('entregas').delete().eq('id',id));
+ try{
+  let rows=[],de=0;
+  for(;;){const r=ck(await sb.from('entregas').select('*').order('id').range(de,de+999));rows=rows.concat(r.data);if(r.data.length<1000)break;de+=1000}
+  itens={};rows.forEach(r=>itens[r.id]=fromRow(r));
+  const c=ck(await sb.from('config').select('valor').maybeSingle());
+  if(c.data){valor=+c.data.valor;$('valor').value=valor}
+  $('login').hidden=true;$('app').hidden=false;render();
+ }catch(e){$('login').hidden=false;$('loginMsg').textContent='Erro ao carregar: '+e.message}
+}
+$('loginForm').onsubmit=async ev=>{ev.preventDefault();
+ const cred={email:$('email').value.trim(),password:$('senha').value},novo=ev.submitter?.dataset.a==='cadastrar';
+ const r=novo?await sb.auth.signUp(cred):await sb.auth.signInWithPassword(cred);
+ if(r.error)return $('loginMsg').textContent=r.error.message;
+ if(!r.data.session)return $('loginMsg').textContent='Conta criada. Confirme o e-mail que enviamos e depois entre.';
+ $('loginMsg').textContent='';entrar(r.data.session.user.id)};
+$('sair').onclick=async()=>{await sb.auth.signOut();location.reload()};
+sb.auth.getSession().then(({data})=>data.session?entrar(data.session.user.id):$('login').hidden=false);
+</script>
+<script>
+const $=id=>document.getElementById(id),brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const hoje=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const dt=s=>{const[y,m,d]=s.split('-');return new Date(y,m-1,d)};
+const nomeMes=m=>dt(m+'-01').toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+const nomeDia=s=>dt(s).toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'});
+const ref=i=>i.dataEntrega||i.data,pend=i=>Math.max(0,i.pacotes-i.entregues-i.dv);
+let itens={},valor=2.5,filtro='todas',mes='todos',dia='todos',aberto=null,apagar=null,save,del;
+const preco=i=>i.valor??valor;
+const fill=(id,todos,lista,f,v)=>{$(id).innerHTML=`<option value="todos">${todos}</option>`+lista.map(x=>`<option value="${x}">${esc(f(x))}</option>`).join('');$(id).value=v};
+function aviso(t,erro){$('msg').textContent=t;$('msg').style.color=erro?'var(--bad)':'var(--ok)'}
+function card(id,i){
+ const p=pend(i),ab=aberto===id,f=(k,l,v,t='number',x='min="0"')=>`<label>${l}<input type="${t}" ${x} data-k="${k}" value="${esc(v)}"></label>`;
+ return `<div class="box" data-id="${esc(id)}">
+<div class="top"><b>${esc(i.n)}</b><b>${brl(i.entregues*preco(i))}</b></div>
+<small>${esc(i.empresa||'Sem empresa')}, rota ${esc(i.rota)}, ${+i.pacotes} pacote(s) a ${brl(preco(i))}</small>
+<div class="${p?'del':'ok'}">${p?p+' pendente(s)':'Concluída'}${i.dv?`, ${+i.dv} devolvido(s)`:''}</div>
+<div class="row">${p?'<button class="main" data-a="tudo">Entreguei tudo</button>':''}<button data-a="edit">${ab?'Fechar':'Editar'}</button></div>
+${ab?`<div class="grid sp">${f('empresa','Empresa',i.empresa||'','text','list="nomes"')}${f('valor','R$ por pacote',preco(i),'number','min="0" step="0.01"')}${f('entregues','Entregues',i.entregues)}${f('dv','Devolvidos',i.dv)}${f('dataEntrega','Entregue em',i.dataEntrega||'','date','')}${f('pacotes','Pacotes',i.pacotes,'number','min="1"')}<button class="del" data-a="del" style="grid-column:1/-1">${apagar===id?'Toque de novo para excluir':'Excluir entrega'}</button></div>`:''}
+</div>`}
+function render(){
+ const todos=Object.values(itens),h=hoje();
+ const ms=[...new Set([...todos.map(i=>ref(i).slice(0,7)),h.slice(0,7)])].sort().reverse();
+ if(!ms.includes(mes))mes='todos';
+ const noMes=i=>mes==='todos'||ref(i).slice(0,7)===mes;
+ const ds=[...new Set([...todos.filter(noMes).map(ref),...(noMes({data:h})?[h]:[])])].sort().reverse();
+ if(!ds.includes(dia))dia='todos';
+ fill('mes','Todos os meses',ms,nomeMes,mes);fill('dia','Todos os dias',ds,d=>nomeDia(d)+(d===h?' (hoje)':''),dia);
+ const a=Object.entries(itens).filter(([,i])=>noMes(i)&&(dia==='todos'||ref(i)===dia)),soma=f=>a.reduce((t,[,i])=>t+f(i),0);
+ $('periodo').textContent='A receber: '+(dia!=='todos'?nomeDia(dia):mes!=='todos'?nomeMes(mes):'todo o período');
+ $('total').textContent=brl(soma(i=>i.entregues*preco(i)));
+ $('sE').textContent=soma(i=>i.entregues);$('sP').textContent=soma(pend);$('sD').textContent=soma(i=>i.dv);$('sPv').textContent=brl(soma(i=>pend(i)*preco(i)));
+ const g={};a.forEach(([,i])=>{const k=i.empresa||'Sem empresa';g[k]??=[0,0];g[k][0]+=i.entregues;g[k][1]+=i.entregues*preco(i)});
+ $('empresas').innerHTML=Object.entries(g).map(([k,[q,t]])=>`<div class="top"><span>${esc(k)} <small>${q} entregues</small></span><span>${brl(t)}</span></div>`).join('');
+ $('nomes').innerHTML=[...new Set(todos.map(i=>i.empresa).filter(Boolean))].map(n=>`<option value="${esc(n)}"></option>`).join('');
+ const q=$('busca').value.toLowerCase();
+ const v=a.filter(([,i])=>(filtro==='todas'||(filtro==='pend')===(pend(i)>0))&&(i.n+' '+i.rota+' '+(i.empresa||'')).toLowerCase().includes(q)).sort((x,y)=>ref(y[1]).localeCompare(ref(x[1]))||x[1].n.localeCompare(y[1].n));
+ let html='',cur='';
+ v.forEach(([id,i])=>{const d=ref(i);if(d!==cur){cur=d;const gr=v.filter(([,j])=>ref(j)===d);
+  html+=`<h2>${nomeDia(d)}</h2><small>${gr.reduce((t,[,j])=>t+j.entregues,0)} entregues, ${brl(gr.reduce((t,[,j])=>t+j.entregues*preco(j),0))}</small>`}
+  html+=card(id,i)});
+ $('lista').innerHTML=html||'<div class="box mut">Nenhuma entrega aqui. Troque os filtros ou adicione uma entrega.</div>';
+}
+const falha=()=>aviso('Não foi possível salvar. Recarregue a página e tente de novo.',1);
+function grava(id,obj){if(!save)return;if(id!=='config')itens[id]=obj;render();Promise.resolve(save(id,obj)).catch(falha)}
+$('lista').onchange=ev=>{const k=ev.target.dataset.k;if(!k)return;const id=ev.target.closest('[data-id]').dataset.id,i={...itens[id]},t=ev.target.value;
+ if(k==='empresa')i.empresa=t.trim();
+ else if(k==='valor')i.valor=Math.max(0,parseFloat(t)||0);
+ else if(k==='dataEntrega')i.dataEntrega=t;
+ else{let n=Math.max(0,parseInt(t)||0);
+  if(k==='pacotes')n=Math.max(n,i.entregues+i.dv,1);else n=Math.min(n,i.pacotes-(k==='dv'?i.entregues:i.dv));
+  i[k]=n;if(k==='entregues'&&n>0&&!i.dataEntrega)i.dataEntrega=hoje()}
+ grava(id,i)};
+$('lista').onclick=ev=>{const a=ev.target.dataset.a;if(!a)return;const id=ev.target.closest('[data-id]').dataset.id,i=itens[id];
+ if(a==='tudo')grava(id,{...i,entregues:i.pacotes-i.dv,dataEntrega:i.dataEntrega||hoje()});
+ else if(a==='edit'){aberto=aberto===id?null:id;apagar=null;render()}
+ else if(apagar!==id){apagar=id;render()}
+ else{delete itens[id];aberto=apagar=null;render();Promise.resolve(del(id)).catch(falha)}};
+$('emp').onchange=()=>{const x=Object.values(itens).filter(i=>i.empresa===$('emp').value.trim()).pop();if(x)$('preco').value=preco(x)};
+$('form').onsubmit=ev=>{ev.preventDefault();if(!save)return;
+ const o={empresa:$('emp').value.trim(),valor:+$('preco').value,rota:$('rota').value.trim(),n:$('n').value.trim(),data:$('data').value,pacotes:+$('pac').value,entregues:0,dv:0};
+ mes=dia='todos';filtro='todas';[...$('filtros').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.f==='todas'));
+ grava(crypto.randomUUID(),o);$('n').value=$('pac').value='';aviso('Entrega '+o.n+' adicionada.')};
+$('valor').onchange=()=>{valor=Math.max(0,+$('valor').value||0);grava('config',{valor})};
+$('filtros').onclick=ev=>{if(!ev.target.dataset.f)return;filtro=ev.target.dataset.f;[...$('filtros').children].forEach(b=>b.setAttribute('aria-pressed',b===ev.target));render()};
+$('mes').onchange=()=>{mes=$('mes').value;dia='todos';render()};
+$('dia').onchange=()=>{dia=$('dia').value;render()};
+$('busca').oninput=render;
+$('data').value=hoje();
+(async()=>{
+ try{
+  const db=window.claude&&await claude.use('db'),user=db&&await claude.use('user'),uid=user&&await user.id();
+  if(uid){
+   const base='data/users/'+uid;
+   save=(id,o)=>db.doc(base+'/'+id).set(o);del=id=>db.doc(base+'/'+id).delete();
+   db.collection(base).onSnapshot(s=>{itens={};s.docs.forEach(d=>{const o={...d.data()};if(d.id==='config'){valor=o.valor;$('valor').value=valor}else itens[d.id]=o});render()});
+   return}
+ }catch(e){}
+ try{const s=JSON.parse(localStorage.getItem('rotas'));if(s){itens=s.itens;valor=s.valor;$('valor').value=valor}}catch(e){}
+ save=del=async()=>localStorage.setItem('rotas',JSON.stringify({itens,valor}));
+ render();
+})();
+</script>
+</body>
+</html>
